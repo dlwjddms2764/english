@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0단계 사전 검증</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font-family: "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+    font-size: 18px; line-height: 1.5;
+    background: #f4f6f8; color: #1d2330;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 8px 0 4px; }
+  .lead { margin: 0 0 16px; color: #4a5263; }
+  section {
+    background: #fff; border-radius: 14px; padding: 18px 20px; margin-bottom: 14px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  h2 { font-size: 20px; margin: 0 0 10px; }
+  .row { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+  .icon {
+    flex: 0 0 34px; height: 34px; border-radius: 50%;
+    display: grid; place-items: center; font-weight: 700; font-size: 18px; color: #fff;
+  }
+  .ok   .icon { background: #1f8a4c; }
+  .warn .icon { background: #b86e00; }
+  .fail .icon { background: #c2362b; }
+  .wait .icon { background: #8a93a3; }
+  .label { font-weight: 700; }
+  .detail { color: #4a5263; font-size: 16px; word-break: break-all; }
+  button {
+    font: inherit; font-weight: 700; min-height: 56px; padding: 0 22px;
+    border: 0; border-radius: 12px; background: #2f5bd3; color: #fff; cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:disabled { background: #a8b2c4; cursor: default; }
+  button.secondary { background: #e6eaf2; color: #1d2330; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e7ee; }
+  .mock {
+    background: #fff4d6; border: 1px solid #e8c766; padding: 10px 14px; border-radius: 10px;
+    margin-bottom: 14px; font-size: 16px;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>0단계 사전 검증</h1>
+  <p class="lead">이 화면이 열렸다면 <b>웹앱 배포는 성공</b>입니다. 아래 결과를 확인해 주세요.</p>
+
+  <div id="mockNotice" class="mock hidden">
+    <b>⚠ 미리보기 모드: 아래 결과는 모두 가짜 값입니다.</b><br>
+    지금 연 주소: <code id="mockUrl"></code><br>
+    PC에 저장된 파일을 직접 연 상태입니다. 실제 검사를 하려면 Apps Script <b>배포 → 배포 관리</b>에 있는
+    <b>웹 앱 URL</b>(https://script.google.com/…/exec)을 크롬 주소창에 붙여 넣어 여세요.
+  </div>
+
+  <section>
+    <h2>1. 구글 계정 확인</h2>
+    <div id="identity"></div>
+  </section>
+
+  <section>
+    <h2>2. 영어 발음 확인</h2>
+    <div id="voice"></div>
+    <div class="actions">
+      <button id="speakBtn" type="button">🔊 "apple" 들어 보기</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 동시 저장 테스트</h2>
+    <p class="detail">선생님 신호에 맞춰 모두 같이 누르세요. 단어 20개 기록을 한 번에 저장합니다.</p>
+    <div class="actions">
+      <button id="saveBtn" type="button">저장 테스트 시작</button>
+    </div>
+    <div id="save"></div>
+  </section>
+
+  <section>
+    <h2>4. 결과 확인 <span class="detail">(선생님용)</span></h2>
+    <div class="actions">
+      <button id="summaryBtn" class="secondary" type="button">저장된 기록 집계 보기</button>
+    </div>
+    <div id="summary"></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- 서버 호출 (구글 서버가 없으면 미리보기용 가짜 응답) ----------
+  var hasServer = !!(window.google && google.script && google.script.run);
+  // 가짜 응답은 PC 파일로 열었을 때만 쓴다. 인터넷 주소인데 서버가 없으면 가짜 값 대신 오류를 보여 준다.
+  var mockAllowed = !hasServer && location.protocol !== 'https:' && location.protocol !== 'http:';
+  if (mockAllowed) {
+    document.getElementById('mockNotice').classList.remove('hidden');
+    document.getElementById('mockUrl').textContent = location.href;
+  }
+
+  var mock = {
+    logVisit: function () {
+      return { activeEmail: 's10101@school.example', effectiveEmail: 'teacher@school.example',
+               activeDomain: 'school.example', effectiveDomain: 'school.example' };
+    },
+    saveBatch: function (b) { return { saved: b.items.length, lockWaitMs: 120, totalMs: 900 }; },
+    getSaveSummary: function () {
+      return { totalRows: 40, maxLockWaitMs: 120, devices: [
+        { deviceId: 'd-abc123', email: 's10101@school.example', rows: 20, batches: 1 },
+        { deviceId: 'd-def456', email: 's10102@school.example', rows: 20, batches: 1 } ] };
+    }
+  };
+
+  function call(fn, arg) {
+    return new Promise(function (resolve, reject) {
+      if (hasServer) {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[fn](arg);
+      } else if (!mockAllowed) {
+        reject(new Error('구글 서버에 연결되지 않았습니다. Apps Script의 웹 앱 URL로 열었는지 확인해 주세요.'));
+      } else {
+        setTimeout(function () { resolve(mock[fn](arg)); }, 400);
+      }
+    });
+  }
+
+  // ---------- 화면 도우미 ----------
+  var ICON = { ok: '✓', warn: '!', fail: '✕', wait: '…' };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function line(state, label, detail) {
+    return '<div class="row ' + state + '"><div class="icon" aria-hidden="true">' + ICON[state] +
+      '</div><div><div class="label">' + esc(label) + '</div>' +
+      (detail ? '<div class="detail">' + esc(detail) + '</div>' : '') + '</div></div>';
+  }
+  function show(id, html) { document.getElementById(id).innerHTML = html; }
+
+  // ---------- 기기 정보 ----------
+  var storageOk = (function () {
+    try { localStorage.setItem('step0_t', '1'); localStorage.removeItem('step0_t'); return true; }
+    catch (e) { return false; }
+  })();
+
+  var deviceId = (function () {
+    var id = null;
+    try { id = localStorage.getItem('step0_device'); } catch (e) {}
+    if (!id) {
+      id = 'd-' + Math.random().toString(36).slice(2, 8);
+      try { localStorage.setItem('step0_device', id); } catch (e) {}
+    }
+    return id;
+  })();
+
+  function englishVoices() {
+    if (!('speechSynthesis' in window)) return [];
+    return speechSynthesis.getVoices().filter(function (v) { return /^en(-|_|$)/i.test(v.lang); });
+  }
+  function bestVoice(list) {
+    return list.filter(function (v) { return /en[-_]US/i.test(v.lang); })[0] || list[0] || null;
+  }
+  // 음성 목록은 늦게 채워지는 경우가 있어 최대 2초 기다린다.
+  function waitVoices() {
+    return new Promise(function (resolve) {
+      if (!('speechSynthesis' in window)) return resolve([]);
+      var done = false;
+      function finish() { if (!done) { done = true; resolve(englishVoices()); } }
+      if (englishVoices().length) return finish();
+      speechSynthesis.onvoiceschanged = finish;
+      setTimeout(finish, 2000);
+    });
+  }
+
+  // ---------- 1·2. 계정과 발음 ----------
+  show('identity', line('wait', '확인 중…'));
+  show('voice', line('wait', '확인 중…'));
+
+  waitVoices().then(function (voices) {
+    renderVoice(voices);
+    var v = bestVoice(voices);
+    return call('logVisit', {
+      deviceId: deviceId,
+      userAgent: navigator.userAgent,
+      screen: window.innerWidth + 'x' + window.innerHeight,
+      enVoiceCount: voices.length,
+      enVoiceName: v ? v.name + ' (' + v.lang + ')' : '',
+      storageOk: storageOk
+    });
+  }).then(renderIdentity, function (err) {
+    show('identity', line('fail', '서버 호출 실패', (err && err.message) || String(err)));
+  });
+
+  function renderIdentity(id) {
+    var html = '';
+    if (id.activeEmail) {
+      html += line('ok', '접속한 사람의 이메일을 확인했습니다', id.activeEmail);
+      html += line('ok', '→ 구글 계정 로그인(A-01)을 만들 수 있습니다');
+    } else {
+      html += line('fail', '접속한 사람의 이메일을 알 수 없습니다',
+        '구글 로그인 대신 학번·이름 방식 중심으로 가야 할 수 있습니다. 배포 설정(실행: 나, 액세스: 학교 도메인)을 확인해 주세요.');
+    }
+    if (id.effectiveDomain === 'gmail.com') {
+      html += line('warn', '웹앱이 개인 Gmail 계정으로 배포되어 있습니다',
+        '학생 이메일을 받으려면 학교 계정(' + (id.activeDomain || '학교 도메인') + ')으로 배포해야 합니다.');
+    } else if (id.activeEmail && id.activeDomain !== id.effectiveDomain) {
+      html += line('warn', '접속자와 배포자의 도메인이 다릅니다',
+        '접속자: ' + id.activeDomain + ' / 배포자: ' + id.effectiveDomain);
+    }
+    html += line(storageOk ? 'ok' : 'fail',
+      storageOk ? '기기에 임시 저장 가능' : '기기에 임시 저장 불가',
+      storageOk ? '네트워크가 끊겨도 기록을 보관했다가 다시 보낼 수 있습니다.'
+                : '시크릿 모드이거나 관리 정책으로 막혀 있을 수 있습니다.');
+    html += '<div class="detail">기기 ID: ' + esc(deviceId) + '</div>';
+    show('identity', html);
+  }
+
+  function renderVoice(voices) {
+    if (!('speechSynthesis' in window)) {
+      show('voice', line('fail', '이 브라우저는 음성 합성을 지원하지 않습니다'));
+      document.getElementById('speakBtn').disabled = true;
+      return;
+    }
+    var v = bestVoice(voices);
+    if (!v) {
+      show('voice', line('fail', '영어 음성이 설치되어 있지 않습니다',
+        '기기 설정에서 영어 음성을 추가하거나, 발음 기능을 미국식이 아닌 다른 음성으로 대체해야 합니다.'));
+      return;
+    }
+    show('voice', line('ok', '영어 음성 ' + voices.length + '개 사용 가능', '사용할 음성: ' + v.name + ' (' + v.lang + ')') +
+      line('wait', '버튼을 눌러 소리가 실제로 나는지 들어 보세요'));
+  }
+
+  document.getElementById('speakBtn').addEventListener('click', function () {
+    var v = bestVoice(englishVoices());
+    var u = new SpeechSynthesisUtterance('apple');
+    u.lang = v ? v.lang : 'en-US';
+    if (v) u.voice = v;
+    u.rate = 0.9;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  });
+
+  // ---------- 3. 동시 저장 테스트 ----------
+  var WORDS = ['apple','book','friend','school','happy','family','music','water','teacher','animal',
+               'garden','window','morning','travel','future','science','island','kitchen','weather','holiday'];
+  var batchNo = 0;
+
+  document.getElementById('saveBtn').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    batchNo += 1;
+    var batch = {
+      deviceId: deviceId,
+      batchId: deviceId + '-' + batchNo,
+      items: WORDS.map(function (w, i) {
+        return { seq: i + 1, word: w, correct: Math.random() > 0.3 };
+      })
+    };
+    // 실패하면 잠시 기다렸다가 최대 3번까지 보낸다. (여러 기기가 같은 순간에 다시 몰리지 않게 기다리는 시간을 섞는다)
+    sendWithRetry(batch, 1).then(function (res) {
+      show('save', line('ok', res.r.saved + '개 기록 저장 완료',
+        '걸린 시간 ' + (res.ms / 1000).toFixed(1) + '초 · 차례 기다림 ' + (res.r.lockWaitMs / 1000).toFixed(1) + '초' +
+        (res.tries > 1 ? ' · ' + res.tries + '번째 시도에 성공' : '')));
+    }, function (err) {
+      show('save', line('fail', '저장 실패 (3번 시도)', (err && err.message) || String(err)));
+    }).then(function () { btn.disabled = false; });
+  });
+
+  function sendWithRetry(batch, attempt) {
+    var t0 = Date.now();
+    show('save', line('wait', attempt === 1 ? '저장 중…' : attempt + '번째 시도 중…'));
+    return call('saveBatch', batch).then(function (r) {
+      return { r: r, ms: Date.now() - t0, tries: attempt };
+    }, function (err) {
+      if (attempt >= 3) throw err;
+      var delay = 1000 * attempt + Math.random() * 1500;
+      return new Promise(function (ok) { setTimeout(ok, delay); })
+        .then(function () { return sendWithRetry(batch, attempt + 1); });
+    });
+  }
+
+  // ---------- 4. 결과 집계 ----------
+  document.getElementById('summaryBtn').addEventListener('click', function () {
+    show('summary', line('wait', '집계 중…'));
+    call('getSaveSummary').then(function (s) {
+      if (!s.totalRows) { show('summary', line('warn', '아직 저장된 기록이 없습니다')); return; }
+      var bad = s.devices.filter(function (d) { return d.rows !== d.batches * WORDS.length; });
+      var html = line(bad.length ? 'fail' : 'ok',
+        '기기 ' + s.devices.length + '대 · 기록 ' + s.totalRows + '줄',
+        bad.length ? '기록 수가 맞지 않는 기기가 ' + bad.length + '대 있습니다.'
+                   : '모든 기기의 기록이 빠짐없이 저장되었습니다. 가장 오래 기다린 시간 ' +
+                     ((s.maxLockWaitMs || 0) / 1000).toFixed(1) + '초');
+      html += '<table><thead><tr><th>기기 ID</th><th>이메일</th><th>묶음</th><th>기록</th></tr></thead><tbody>' +
+        s.devices.map(function (d) {
+          return '<tr><td>' + esc(d.deviceId) + '</td><td>' + esc(d.email || '(없음)') + '</td><td>' +
+            d.batches + '</td><td>' + d.rows + '</td></tr>';
+        }).join('') + '</tbody></table>';
+      show('summary', html);
+    }, function (err) {
+      show('summary', line('fail', '집계 실패', (err && err.message) || String(err)));
+    });
+  });
+})();
+</script>
+</body>
+</html>
